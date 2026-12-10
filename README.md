@@ -28,6 +28,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+See [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) for a full implementer's guide: state model, subscriptions, idempotency/retry semantics, the complete method reference, and protocol gotchas.
+
 ## CLI
 
 ```bash
