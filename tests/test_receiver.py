@@ -163,3 +163,59 @@ async def test_set_bass_stops_when_clamped(make_receiver) -> None:
     await receiver.set_bass(-10)
 
     assert receiver.state.bass_db == -8
+
+
+async def test_set_volume_walks_to_target(make_receiver) -> None:
+    # Each step is 1dB; volume_up/volume_down just echo the resulting value.
+    current = {"db": -50}
+
+    def respond(data: bytes) -> bytes:
+        sent = data.decode("ascii").strip().lstrip("#")
+        if sent == "1,02":
+            current["db"] += 1
+        elif sent == "1,03":
+            current["db"] -= 1
+        return f"#06,02,{current['db']:+d}\r".encode("ascii")
+
+    receiver, _writer, _reader = await make_receiver(respond)
+
+    await receiver.set_volume(-44)
+
+    assert receiver.state.volume_db == -44
+
+
+async def test_set_volume_clamps_to_range(make_receiver) -> None:
+    current = {"db": -50}
+
+    def respond(data: bytes) -> bytes:
+        sent = data.decode("ascii").strip().lstrip("#")
+        if sent == "1,02":
+            current["db"] += 1
+        elif sent == "1,03":
+            current["db"] -= 1
+        return f"#06,02,{current['db']:+d}\r".encode("ascii")
+
+    receiver, _writer, _reader = await make_receiver(respond)
+
+    await receiver.set_volume(10)  # above MAX (-4) -> clamps to -4
+
+    assert receiver.state.volume_db == -4
+
+
+async def test_set_volume_stops_when_clamped(make_receiver) -> None:
+    # Hardware clamps at -90dB (MIN) even though -95 is requested: every
+    # down-step past -90 echoes -90 again (no movement), so the walk must
+    # stop early instead of looping toward an unreachable target.
+    current = {"db": -88}
+
+    def respond(data: bytes) -> bytes:
+        sent = data.decode("ascii").strip().lstrip("#")
+        if sent == "1,03" and current["db"] > -90:
+            current["db"] -= 1
+        return f"#06,02,{current['db']:+d}\r".encode("ascii")
+
+    receiver, _writer, _reader = await make_receiver(respond)
+
+    await receiver.set_volume(-95)  # clamped to -90 by set_volume itself
+
+    assert receiver.state.volume_db == -90

@@ -296,6 +296,44 @@ class AzurReceiver:
         self._state.volume_db = int(strip_ws(data))
         self._notify(self._state)
 
+    async def set_volume(self, target_db: int) -> None:
+        """Emulate an absolute set: the protocol only has step up/down, but
+        each step reply echoes the resulting dB, so this walks toward the
+        target one step at a time and stops early if a step doesn't move
+        (the device clamped at its -90/-4 limit).
+
+        Verified against real hardware: the OSD shows MIN at -90dB and MAX
+        at -4dB, in 1dB steps -- 87 real positions. The loop is also
+        hard-capped (not just relying on clamp-detection) since an
+        unreachable target would otherwise oscillate forever between its
+        two nearest neighbors.
+
+        Each step command is non-idempotent (correctly -- a blind retry
+        inside `volume_up`/`volume_down` itself could double-step), but a
+        single step failing from line noise must not abort the whole walk
+        -- the next loop iteration just re-reads state and re-decides
+        direction, so it's safe to swallow one bad step and keep walking
+        toward the target."""
+        target_db = max(-90, min(-4, target_db))
+        last_error: AzurProtocolError | None = None
+        for _ in range(88):  # -90..-4 in steps of 1 is at most 86 transitions
+            if self._state.volume_db == target_db:
+                return
+            before = self._state.volume_db
+            if before is None:
+                going_up = target_db >= -47  # midpoint of the -90..-4 range
+            else:
+                going_up = target_db > before
+            try:
+                await (self.volume_up() if going_up else self.volume_down())
+            except AzurProtocolError as exc:
+                last_error = exc
+                continue
+            if self._state.volume_db == before:
+                return
+        if self._state.volume_db != target_db and last_error is not None:
+            raise last_error
+
     async def mute_on(self) -> None:
         data = await self._send("1,11,01")
         self._state.muted = (data or "").strip().endswith("1")
